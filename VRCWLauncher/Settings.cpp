@@ -166,6 +166,13 @@ namespace Settings
                 0,
                 filePath.c_str()) != 0;
 
+        data.vrMode =
+            GetPrivateProfileIntW(
+                SECTION_GENERAL,
+                L"VrMode",
+                0,
+                filePath.c_str()) != 0;
+
         data.chineseUi =
             GetPrivateProfileIntW(
                 SECTION_GENERAL,
@@ -224,6 +231,14 @@ namespace Settings
             SECTION_GENERAL,
             L"KeepLauncherOpen",
             data.keepLauncherOpen
+                ? L"1"
+                : L"0",
+            filePath.c_str());
+
+        WritePrivateProfileStringW(
+            SECTION_GENERAL,
+            L"VrMode",
+            data.vrMode
                 ? L"1"
                 : L"0",
             filePath.c_str());

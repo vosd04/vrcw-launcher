@@ -56,7 +56,7 @@ namespace
             L"\" \"%1\"";
     }
 
-    bool WriteString(
+    LSTATUS WriteString(
         HKEY rootKey,
         const wchar_t* subKey,
         const wchar_t* valueName,
@@ -78,7 +78,7 @@ namespace
 
         if (opened != ERROR_SUCCESS)
         {
-            return false;
+            return opened;
         }
 
         const DWORD size =
@@ -98,7 +98,7 @@ namespace
 
         RegCloseKey(key);
 
-        return written == ERROR_SUCCESS;
+        return written;
     }
 
     bool ReadString(
@@ -192,7 +192,7 @@ namespace FileAssociation
             BuildOpenCommand().c_str()) == 0;
     }
 
-    bool SetRegistered(
+    DWORD SetRegistered(
         bool registered)
     {
         if (!registered)
@@ -209,9 +209,16 @@ namespace FileAssociation
                     extension.c_str(),
                     PROG_ID) == 0;
 
-            RegDeleteTreeW(
-                HKEY_CURRENT_USER,
-                PROG_ID_KEY);
+            LSTATUS status =
+                RegDeleteTreeW(
+                    HKEY_CURRENT_USER,
+                    PROG_ID_KEY);
+
+            if (status != ERROR_SUCCESS &&
+                status != ERROR_FILE_NOT_FOUND)
+            {
+                return static_cast<DWORD>(status);
+            }
 
             //
             // Leave another application's association
@@ -219,9 +226,15 @@ namespace FileAssociation
             //
             if (extensionIsOurs)
             {
-                RegDeleteTreeW(
+                status = RegDeleteTreeW(
                     HKEY_CURRENT_USER,
                     EXTENSION_KEY);
+
+                if (status != ERROR_SUCCESS &&
+                    status != ERROR_FILE_NOT_FOUND)
+                {
+                    return static_cast<DWORD>(status);
+                }
             }
 
             SHChangeNotify(
@@ -230,48 +243,57 @@ namespace FileAssociation
                 nullptr,
                 nullptr);
 
-            return true;
+            return ERROR_SUCCESS;
         }
 
         if (GetExecutablePath().empty())
         {
-            return false;
+            return ERROR_FILE_NOT_FOUND;
         }
 
-        if (!WriteString(
-            HKEY_CURRENT_USER,
-            EXTENSION_KEY,
-            nullptr,
-            PROG_ID))
+        LSTATUS status =
+            WriteString(
+                HKEY_CURRENT_USER,
+                EXTENSION_KEY,
+                nullptr,
+                PROG_ID);
+
+        if (status != ERROR_SUCCESS)
         {
-            return false;
+            return static_cast<DWORD>(status);
         }
 
-        if (!WriteString(
+        status = WriteString(
             HKEY_CURRENT_USER,
             PROG_ID_KEY,
             nullptr,
-            FILE_DESCRIPTION))
+            FILE_DESCRIPTION);
+
+        if (status != ERROR_SUCCESS)
         {
-            return false;
+            return static_cast<DWORD>(status);
         }
 
-        if (!WriteString(
+        status = WriteString(
             HKEY_CURRENT_USER,
             DEFAULT_ICON_KEY,
             nullptr,
-            GetExecutablePath() + L",0"))
+            GetExecutablePath() + L",0");
+
+        if (status != ERROR_SUCCESS)
         {
-            return false;
+            return static_cast<DWORD>(status);
         }
 
-        if (!WriteString(
+        status = WriteString(
             HKEY_CURRENT_USER,
             OPEN_COMMAND_KEY,
             nullptr,
-            BuildOpenCommand()))
+            BuildOpenCommand());
+
+        if (status != ERROR_SUCCESS)
         {
-            return false;
+            return static_cast<DWORD>(status);
         }
 
         SHChangeNotify(
@@ -280,6 +302,6 @@ namespace FileAssociation
             nullptr,
             nullptr);
 
-        return true;
+        return ERROR_SUCCESS;
     }
 }

@@ -10,6 +10,11 @@ namespace Settings
         bool keepLauncherOpen = false;
 
         //
+        // Start VRChat in VR mode. When false, --no-vr is passed.
+        //
+        bool vrMode = false;
+
+        //
         // Language of the interface:
         //   -1  not chosen yet, follow the Windows language
         //    0  English

@@ -30,11 +30,13 @@ namespace VRChatLauncher
 
     //
     // Builds the full command line for VRChat.exe.
+    // Desktop mode (vrMode == false) adds --no-vr.
     //
     std::wstring BuildCommandLine(
         const std::wstring& vrchatExePath,
         const std::wstring& vrcwPath,
-        const std::wstring& roomId);
+        const std::wstring& roomId,
+        bool vrMode);
 
     //
     // Starts VRChat with the given world. The launcher
@@ -45,5 +47,6 @@ namespace VRChatLauncher
     //
     LaunchError Launch(
         const std::wstring& vrchatExePath,
-        const std::wstring& vrcwPath);
+        const std::wstring& vrcwPath,
+        bool vrMode);
 }

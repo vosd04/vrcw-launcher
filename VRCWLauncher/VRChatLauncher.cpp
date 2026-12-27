@@ -64,12 +64,18 @@ namespace VRChatLauncher
     std::wstring BuildCommandLine(
         const std::wstring& vrchatExePath,
         const std::wstring& vrcwPath,
-        const std::wstring& roomId)
+        const std::wstring& roomId,
+        bool vrMode)
     {
         std::wstring commandLine =
             Quote(vrchatExePath);
 
         commandLine += L" ";
+
+        if (!vrMode)
+        {
+            commandLine += L"--no-vr ";
+        }
 
         commandLine += Quote(
             L"--url=" +
@@ -83,7 +89,8 @@ namespace VRChatLauncher
 
     LaunchError Launch(
         const std::wstring& vrchatExePath,
-        const std::wstring& vrcwPath)
+        const std::wstring& vrcwPath,
+        bool vrMode)
     {
         if (vrchatExePath.empty() ||
             !PathUtils::FileExists(vrchatExePath))
@@ -108,7 +115,8 @@ namespace VRChatLauncher
             BuildCommandLine(
                 vrchatExePath,
                 vrcwPath,
-                roomId);
+                roomId,
+                vrMode);
 
         //
         // CreateProcessW may modify the command line,

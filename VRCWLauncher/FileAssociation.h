@@ -1,5 +1,7 @@
 #pragma once
 
+#include <windows.h>
+
 namespace FileAssociation
 {
     //
@@ -10,8 +12,9 @@ namespace FileAssociation
 
     //
     // Registers or removes the per-user file association
-    // for .vrcw files.
+    // for .vrcw files. Returns a Win32 error code
+    // (ERROR_SUCCESS on success).
     //
-    bool SetRegistered(
+    DWORD SetRegistered(
         bool registered);
 }

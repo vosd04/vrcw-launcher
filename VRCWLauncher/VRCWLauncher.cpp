@@ -370,6 +370,16 @@ namespace
     constexpr DWORD COPYDATA_VRCW_PATH = 0x56524357;
 
     //
+    // Internal command-line switches used by the elevated
+    // helper process that updates the file association.
+    //
+    constexpr wchar_t ASSOCIATION_REGISTER_SWITCH[] =
+        L"--vrcw-association-register";
+
+    constexpr wchar_t ASSOCIATION_UNREGISTER_SWITCH[] =
+        L"--vrcw-association-unregister";
+
+    //
     // Window sizes, in logical units.
     //
     constexpr int WINDOW_WIDTH = 760;
@@ -408,6 +418,13 @@ namespace
     constexpr int MIN_WINDOW_HEIGHT = 560;
 
     //
+    // Launch mode checkbox layout, in logical units.
+    //
+    constexpr int VR_MODE_BOX_SIZE = 18;
+    constexpr int VR_MODE_LABEL_GAP = 10;
+    constexpr int VR_MODE_LAUNCH_GAP = 24;
+
+    //
     // Settings menu commands.
     //
     constexpr UINT MENU_KEEP_LAUNCHER_OPEN = 1;
@@ -428,6 +445,7 @@ namespace
         BUTTON_LAUNCH,
         BUTTON_CHOOSE_VRCHAT_FOLDER,
         BUTTON_SETTINGS,
+        BUTTON_VR_MODE,
         BUTTON_RECENT_FIRST
     };
 
@@ -440,6 +458,14 @@ namespace
     int g_hoveredButton = BUTTON_NONE;
     int g_pressedButton = BUTTON_NONE;
     HWND g_mainWindow = nullptr;
+
+    //
+    // The VR mode label is measured once per language and DPI.
+    // Painting and hit testing only read the cached width.
+    //
+    int g_vrModeLabelWidth = 0;
+    UINT g_vrModeLabelDpi = 0;
+    int g_vrModeLabelLanguage = -1;
 
     //
     // Base design size:
@@ -465,6 +491,7 @@ namespace
         const wchar_t* recent;
         const wchar_t* missingSuffix;
         const wchar_t* launch;
+        const wchar_t* vrMode;
         const wchar_t* menuKeepOpen;
         const wchar_t* menuAssociate;
         const wchar_t* menuClearRecent;
@@ -494,6 +521,7 @@ namespace
         L"Recent",
         L"  (missing)",
         L"Launch",
+        L"VR Mode",
         L"Keep Launcher Open",
         L"Associate .vrcw Files",
         L"Clear Recent Files",
@@ -506,7 +534,7 @@ namespace
         L"VRChat could not be started.",
         L"Segoe UI",
         L"About",
-        L"VRCW Launcher 1.0.2\r\n\r\nOpen source project:\r\ngithub.com/vosd04/vrcw-launcher\r\n\r\nThis is an unofficial fan tool. VRChat is a trademark of VRChat Inc., and this project is not affiliated with them in any way.\r\n\r\nThe software is free and open source. If you paid money for it, you have been scammed."
+        L"VRCW Launcher 1.1.0\r\n\r\nOpen source project:\r\ngithub.com/vosd04/vrcw-launcher\r\n\r\nThis is an unofficial fan tool. VRChat is a trademark of VRChat Inc., and this project is not affiliated with them in any way.\r\n\r\nThe software is free and open source. If you paid money for it, you have been scammed."
     };
 
     const Strings CHINESE_STRINGS =
@@ -523,6 +551,7 @@ namespace
         L"最近",
         L"（文件已失效）",
         L"启动",
+        L"VR 模式",
         L"启动后保留启动器",
         L"关联 .vrcw 文件",
         L"清空最近记录",
@@ -535,7 +564,7 @@ namespace
         L"VRChat 启动失败。",
         L"Microsoft YaHei UI",
         L"关于",
-        L"VRCW Launcher 1.0.2\r\n\r\n开源项目：\r\ngithub.com/vosd04/vrcw-launcher\r\n\r\n这是第三方非官方工具。VRChat 是 VRChat Inc. 的商标，本项目与 VRChat Inc. 没有任何关联。\r\n\r\n本软件完全免费开源。如果你是花钱买到的，那你被骗了。"
+        L"VRCW Launcher 1.1.0\r\n\r\n开源项目：\r\ngithub.com/vosd04/vrcw-launcher\r\n\r\n这是第三方非官方工具。VRChat 是 VRChat Inc. 的商标，本项目与 VRChat Inc. 没有任何关联。\r\n\r\n本软件完全免费开源。如果你是花钱买到的，那你被骗了。"
     };
 
     bool g_chineseUi = false;
@@ -798,6 +827,50 @@ namespace
         }
 
         g_fontCache.clear();
+    }
+
+    int MeasureTextForUI(
+        HWND hwnd,
+        const wchar_t* text,
+        int size,
+        int weight)
+    {
+        HDC hdc = GetDC(hwnd);
+
+        HFONT font = GetFontForUI(
+            hwnd,
+            size,
+            weight);
+
+        HFONT oldFont =
+            (HFONT)SelectObject(
+                hdc,
+                font);
+
+        SIZE textSize{};
+
+        GetTextExtentPoint32W(
+            hdc,
+            text,
+            lstrlenW(text),
+            &textSize);
+
+        SelectObject(
+            hdc,
+            oldFont);
+
+        const int dpi = GetDeviceCaps(
+            hdc,
+            LOGPIXELSX);
+
+        ReleaseDC(
+            hwnd,
+            hdc);
+
+        return MulDiv(
+            textSize.cx,
+            BASE_DPI,
+            dpi);
     }
 
     struct BrushCacheEntry
@@ -1604,7 +1677,8 @@ namespace
         const VRChatLauncher::LaunchError error =
             VRChatLauncher::Launch(
                 g_vrchatExePath,
-                g_selectedVrcwPath);
+                g_selectedVrcwPath,
+                g_settings.vrMode);
 
         if (error != VRChatLauncher::LaunchError::None)
         {
@@ -1768,6 +1842,57 @@ namespace
         rect.top = heightLogical - 70;
         rect.right = widthLogical - 48;
         rect.bottom = heightLogical - 24;
+
+        return rect;
+    }
+
+    //
+    // The VR mode checkbox sits to the left of Launch,
+    // vertically centred with it.
+    //
+    ButtonRect GetVrModeCheckboxRect(
+        HWND hwnd,
+        int widthLogical,
+        int heightLogical)
+    {
+        const ButtonRect launchRect =
+            GetLaunchButtonRect(
+                widthLogical,
+                heightLogical);
+
+        UINT dpi = GetDpiForWindow(hwnd);
+
+        if (dpi == 0)
+        {
+            dpi = BASE_DPI;
+        }
+
+        const int language = g_chineseUi ? 1 : 0;
+
+        if (g_vrModeLabelWidth <= 0 ||
+            g_vrModeLabelDpi != dpi ||
+            g_vrModeLabelLanguage != language)
+        {
+            g_vrModeLabelWidth =
+                MeasureTextForUI(
+                    hwnd,
+                    GetStrings().vrMode,
+                    14,
+                    FW_NORMAL);
+            g_vrModeLabelDpi = dpi;
+            g_vrModeLabelLanguage = language;
+        }
+
+        ButtonRect rect{};
+
+        rect.right =
+            launchRect.left - VR_MODE_LAUNCH_GAP;
+        rect.left = rect.right -
+            VR_MODE_BOX_SIZE -
+            VR_MODE_LABEL_GAP -
+            g_vrModeLabelWidth;
+        rect.top = launchRect.top;
+        rect.bottom = launchRect.bottom;
 
         return rect;
     }
@@ -2623,14 +2748,125 @@ namespace
         return result;
     }
 
+    DWORD RunAssociationHelperElevated(
+        HWND owner,
+        bool registerAssociation)
+    {
+        std::vector<wchar_t> executable(32768);
+
+        const DWORD length =
+            GetModuleFileNameW(
+                nullptr,
+                executable.data(),
+                static_cast<DWORD>(executable.size()));
+
+        if (length == 0)
+        {
+            return GetLastError();
+        }
+
+        if (length >= executable.size())
+        {
+            return ERROR_INSUFFICIENT_BUFFER;
+        }
+
+        SHELLEXECUTEINFOW executeInfo{};
+
+        executeInfo.cbSize = sizeof(executeInfo);
+        executeInfo.fMask =
+            SEE_MASK_NOCLOSEPROCESS |
+            SEE_MASK_NOASYNC;
+        executeInfo.hwnd = owner;
+        executeInfo.lpVerb = L"runas";
+        executeInfo.lpFile = executable.data();
+        executeInfo.lpParameters =
+            registerAssociation
+                ? ASSOCIATION_REGISTER_SWITCH
+                : ASSOCIATION_UNREGISTER_SWITCH;
+        executeInfo.nShow = SW_HIDE;
+
+        if (!ShellExecuteExW(&executeInfo))
+        {
+            return GetLastError();
+        }
+
+        if (executeInfo.hProcess == nullptr)
+        {
+            return ERROR_GEN_FAILURE;
+        }
+
+        const DWORD waitResult =
+            WaitForSingleObject(
+                executeInfo.hProcess,
+                30000);
+
+        if (waitResult != WAIT_OBJECT_0)
+        {
+            const DWORD error =
+                waitResult == WAIT_TIMEOUT
+                    ? ERROR_TIMEOUT
+                    : GetLastError();
+
+            CloseHandle(executeInfo.hProcess);
+
+            return error;
+        }
+
+        DWORD exitCode = 0;
+
+        if (!GetExitCodeProcess(
+            executeInfo.hProcess,
+            &exitCode))
+        {
+            const DWORD error = GetLastError();
+
+            CloseHandle(executeInfo.hProcess);
+
+            return error;
+        }
+
+        CloseHandle(executeInfo.hProcess);
+
+        return exitCode == 0
+            ? ERROR_SUCCESS
+            : exitCode;
+    }
+
     void ToggleFileAssociation(
         HWND hwnd)
     {
         const bool registered =
             FileAssociation::IsRegistered();
 
-        if (FileAssociation::SetRegistered(
-            !registered))
+        const bool targetState = !registered;
+
+        DWORD error =
+            FileAssociation::SetRegistered(
+                targetState);
+
+        if (error == ERROR_ACCESS_DENIED)
+        {
+            error = RunAssociationHelperElevated(
+                hwnd,
+                targetState);
+        }
+
+        if (error == ERROR_SUCCESS)
+        {
+            if (FileAssociation::IsRegistered() ==
+                targetState)
+            {
+                return;
+            }
+
+            error = ERROR_GEN_FAILURE;
+        }
+
+        //
+        // The user cancelled the UAC prompt; keep the
+        // previous state without showing another message.
+        //
+        if (error == ERROR_CANCELLED)
         {
             return;
         }
@@ -2987,6 +3223,13 @@ namespace
             rect = GetSettingsButtonRect(widthLogical);
             return true;
 
+        case BUTTON_VR_MODE:
+            rect = GetVrModeCheckboxRect(
+                hwnd,
+                widthLogical,
+                heightLogical);
+            return true;
+
         default:
             break;
         }
@@ -3058,6 +3301,17 @@ namespace
                 logicalY))
         {
             return BUTTON_CHOOSE_VRCHAT_FOLDER;
+        }
+
+        if (IsInsideRect(
+            GetVrModeCheckboxRect(
+                hwnd,
+                widthLogical,
+                heightLogical),
+            logicalX,
+            logicalY))
+        {
+            return BUTTON_VR_MODE;
         }
 
         if (IsInsideRect(
@@ -3450,6 +3704,127 @@ namespace
             FW_SEMIBOLD);
     }
 
+    void DrawVrModeCheckbox(
+        HWND hwnd,
+        HDC hdc,
+        const ButtonRect& rect,
+        bool checked,
+        int id)
+    {
+        const bool hovered =
+            g_hoveredButton == id;
+
+        const bool pressed =
+            g_pressedButton == id;
+
+        const int centerY =
+            (rect.top + rect.bottom) / 2;
+
+        const int boxLeft = rect.left;
+        const int boxTop =
+            centerY - VR_MODE_BOX_SIZE / 2;
+        const int boxRight =
+            boxLeft + VR_MODE_BOX_SIZE;
+        const int boxBottom =
+            boxTop + VR_MODE_BOX_SIZE;
+
+        COLORREF fillColor = CARD_COLOR;
+        COLORREF borderColor = SECONDARY_TEXT_COLOR;
+
+        if (checked)
+        {
+            fillColor = pressed
+                ? ACCENT_PRESSED_COLOR
+                : hovered
+                    ? ACCENT_HOVER_BOTTOM_COLOR
+                    : ACCENT_COLOR;
+            borderColor = fillColor;
+        }
+        else if (pressed)
+        {
+            fillColor = ROW_PRESSED_COLOR;
+            borderColor = ACCENT_COLOR;
+        }
+        else if (hovered)
+        {
+            fillColor = ROW_HOVER_COLOR;
+            borderColor = ACCENT_COLOR;
+        }
+
+        FillRoundedRect(
+            hwnd,
+            hdc,
+            boxLeft,
+            boxTop,
+            boxRight,
+            boxBottom,
+            5,
+            fillColor);
+
+        DrawRoundedOutline(
+            hwnd,
+            hdc,
+            boxLeft,
+            boxTop,
+            boxRight,
+            boxBottom,
+            5,
+            borderColor,
+            hovered || pressed ? 2 : 1);
+
+        if (checked)
+        {
+            HPEN checkPen = GetPen(
+                PS_SOLID,
+                ScaleValue(hwnd, 2),
+                ON_ACCENT_COLOR);
+
+            HPEN oldPen =
+                (HPEN)SelectObject(
+                    hdc,
+                    checkPen);
+
+            const POINT checkMark[3] =
+            {
+                {
+                    ScaleValue(hwnd, boxLeft + 4),
+                    ScaleValue(hwnd, boxTop + 9)
+                },
+                {
+                    ScaleValue(hwnd, boxLeft + 8),
+                    ScaleValue(hwnd, boxTop + 13)
+                },
+                {
+                    ScaleValue(hwnd, boxLeft + 14),
+                    ScaleValue(hwnd, boxTop + 6)
+                }
+            };
+
+            Polyline(
+                hdc,
+                checkMark,
+                3);
+
+            SelectObject(
+                hdc,
+                oldPen);
+        }
+
+        DrawTextInRect(
+            hwnd,
+            hdc,
+            GetStrings().vrMode,
+            boxRight + VR_MODE_LABEL_GAP,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            14,
+            TEXT_COLOR,
+            FW_NORMAL,
+            false,
+            false);
+    }
+
     void ActivateButton(
         HWND hwnd,
         int id)
@@ -3475,6 +3850,20 @@ namespace
         case BUTTON_SETTINGS:
             ShowSettingsMenu(hwnd);
             break;
+
+        case BUTTON_VR_MODE:
+            g_settings.vrMode =
+                !g_settings.vrMode;
+
+            Settings::Save(g_settings);
+
+            //
+            // Only the checkbox changes, so repaint just its
+            // own rectangle instead of flickering the whole window.
+            //
+            UpdateCursorForWindow(hwnd);
+            InvalidateButton(hwnd, id);
+            return;
 
         default:
             if (id >= BUTTON_RECENT_FIRST)
@@ -4338,6 +4727,19 @@ else
                 oldSeparatorPen);
 
             //
+            // Launch mode checkbox
+            //
+            DrawVrModeCheckbox(
+                hwnd,
+                hdc,
+                GetVrModeCheckboxRect(
+                    hwnd,
+                    widthLogical,
+                    heightLogical),
+                g_settings.vrMode,
+                BUTTON_VR_MODE);
+
+            //
             // Launch button
             //
             const ButtonRect launchRect =
@@ -4487,6 +4889,46 @@ int WINAPI wWinMain(
     PWSTR,
     int nCmdShow)
 {
+    //
+    // Hidden helper mode used only when the per-user registry
+    // change needs elevation. It must run before the single
+    // instance check and must not create any window.
+    //
+    int argumentCount = 0;
+    LPWSTR* arguments =
+        CommandLineToArgvW(
+            GetCommandLineW(),
+            &argumentCount);
+
+    if (arguments != nullptr)
+    {
+        if (argumentCount == 2)
+        {
+            const wchar_t* mode = arguments[1];
+
+            const bool registerMode =
+                _wcsicmp(
+                    mode,
+                    ASSOCIATION_REGISTER_SWITCH) == 0;
+
+            const bool unregisterMode =
+                _wcsicmp(
+                    mode,
+                    ASSOCIATION_UNREGISTER_SWITCH) == 0;
+
+            if (registerMode || unregisterMode)
+            {
+                LocalFree(arguments);
+
+                return static_cast<int>(
+                    FileAssociation::SetRegistered(
+                        registerMode));
+            }
+        }
+
+        LocalFree(arguments);
+    }
+
     //
     // Enable Per-Monitor DPI Awareness V2.
     // Must be called before creating any windows.
